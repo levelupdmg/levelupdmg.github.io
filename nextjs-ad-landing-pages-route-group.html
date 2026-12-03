@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Ad Landing Pages Should Not Be Your Service Pages. Here Is a Next.js Route Group for Them</title>
+<meta name="description" content="How to keep Google Ads landing pages out of your Next.js site navigation, sitemap and index with a route group, a stripped layout and a separate Sanity document type.">
+<link rel="canonical" href="https://levelupdmg.github.io/nextjs-ad-landing-pages-route-group.html">
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 17px/1.6 Georgia, "Times New Roman", serif; }
+  h1 { font-size: 2rem; line-height: 1.2; margin-bottom: .25rem; }
+  h2 { font-size: 1.4rem; margin-top: 2.5rem; }
+  .meta { opacity: .7; font-size: .95rem; }
+  pre { overflow-x: auto; padding: 1rem; background: rgba(127,127,127,.12); font-size: .85rem; line-height: 1.45; }
+  code { font-family: Menlo, Consolas, monospace; }
+  footer { margin-top: 4rem; font-size: .95rem; opacity: .8; }
+</style>
+</head>
+<body>
+<header>
+  <p class="meta"><a href="/">Level Up Notes</a></p>
+  <h1>Your Ad Landing Pages Should Not Be Your Service Pages. Here Is a Next.js Route Group for Them</h1>
+  <p class="meta">December 3, 2026</p>
+</header>
+<main>
+<p>A service business runs Google Ads for &quot;water heater replacement&quot; and sends the click to /services/water-heaters. That page was written to rank. It has a header with nine navigation links, a paragraph about the company&#x27;s history, a sidebar of related services, and a contact form at the bottom. The visitor paid for by the ad spends four seconds on it, taps the logo, lands on the homepage, and leaves.</p>
+<p>The SEO page and the ad landing page have different jobs. One has to earn a ranking by being thorough and well linked. The other has to turn a paid click into a call before the visitor gets distracted. Trying to make one page do both is why so many service sites look fine in Search Console and terrible in the ads account. We wrote about this from the budget side in <a href="https://www.levelupdigitalmarketinggroup.com/journal/offer-architecture-mistake-channel-underperformance">why an offer that works in one channel underperforms in another</a>. This post is the build side.</p>
+<p>Here is how we structure dedicated landing pages in a Next.js App Router site so they share the CMS and the design system with the rest of the site but stay out of the navigation, out of the sitemap, and out of Google&#x27;s index.</p>
+<h2>One route group, its own layout</h2>
+<p>The App Router lets you group routes without changing the URL. Put the landing pages in a route group with a stripped down layout that has no site header, no footer links, and one phone number.</p>
+<pre><code>app/
+  (site)/
+    layout.tsx        # full header, footer, nav
+    services/[slug]/page.tsx
+  (lp)/
+    layout.tsx        # logo, phone number, nothing else
+    lp/[slug]/page.tsx</code></pre>
+<p>The <code>(lp)</code> layout is small on purpose:</p>
+<pre><code>// app/(lp)/layout.tsx
+import Link from &quot;next/link&quot;;
+
+export default function LandingLayout({ children }: { children: React.ReactNode }) {
+  return (
+    &lt;html lang=&quot;en&quot;&gt;
+      &lt;body className=&quot;lp&quot;&gt;
+        &lt;header className=&quot;lp-bar&quot;&gt;
+          &lt;span className=&quot;lp-logo&quot;&gt;Level Up Plumbing&lt;/span&gt;
+          &lt;a href=&quot;tel:+16195550100&quot; className=&quot;lp-call&quot;&gt;(619) 555-0100&lt;/a&gt;
+        &lt;/header&gt;
+        &lt;main&gt;{children}&lt;/main&gt;
+        &lt;footer className=&quot;lp-foot&quot;&gt;
+          &lt;Link href=&quot;/privacy&quot;&gt;Privacy&lt;/Link&gt;
+        &lt;/footer&gt;
+      &lt;/body&gt;
+    &lt;/html&gt;
+  );
+}</code></pre>
+<p>No nav means no exits. The only links on the page are the phone number, the form, and the privacy policy the ad platform requires. The phone number is a real tel: link, large enough to tap with a thumb, and it sits at the top of the page on every screen size. On a phone, which is where most emergency service clicks come from, that one tap is the conversion. Everything else on the page exists to make the tap feel safe.</p>
+<h2>Keep them out of the index</h2>
+<p>A landing page that duplicates a service page&#x27;s topic will compete with it in organic search if Google indexes both, and the thinner page sometimes wins. Set robots once in the group layout&#x27;s metadata. Pages under the layout inherit it, so every landing page is noindex unless someone deliberately overrides it:</p>
+<pre><code>// app/(lp)/layout.tsx
+import type { Metadata } from &quot;next&quot;;
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};</code></pre>
+<p>The page itself only needs to set the title from the CMS:</p>
+<pre><code>// app/(lp)/lp/[slug]/page.tsx
+import type { Metadata } from &quot;next&quot;;
+import { client } from &quot;@/sanity/client&quot;;
+import { landingPageQuery } from &quot;@/sanity/queries&quot;;
+
+export async function generateMetadata({ params }: { params: Promise&lt;{ slug: string }&gt; }): Promise&lt;Metadata&gt; {
+  const { slug } = await params;
+  const page = await client.fetch(landingPageQuery, { slug });
+  return { title: page.title };
+}</code></pre>
+<p>Then exclude the group from the sitemap. If your <code>app/sitemap.ts</code> builds from the CMS, filter by document type rather than by URL prefix so a renamed route cannot leak them back in:</p>
+<pre><code>// app/sitemap.ts
+import { client } from &quot;@/sanity/client&quot;;
+
+export default async function sitemap() {
+  const docs = await client.fetch(
+    `*[_type in [&quot;page&quot;,&quot;service&quot;,&quot;post&quot;] &amp;&amp; defined(slug.current)]{ &quot;slug&quot;: slug.current, _updatedAt, _type }`
+  );
+  return docs.map((d) =&gt; ({
+    url: `https://example.com/${d._type === &quot;service&quot; ? &quot;services/&quot; : &quot;&quot;}${d.slug}`,
+    lastModified: d._updatedAt,
+  }));
+}</code></pre>
+<p>The landing page document type is simply not in that list.</p>
+<h2>Same CMS, different document type</h2>
+<p>Do not reuse the service page schema. A landing page needs an offer, a headline that matches the ad group, a short proof block, and a form. It does not need long form body copy or a related services array. In Sanity:</p>
+<pre><code>// sanity/schemas/landingPage.ts
+import { defineField, defineType } from &quot;sanity&quot;;
+
+export default defineType({
+  name: &quot;landingPage&quot;,
+  title: &quot;Ad Landing Page&quot;,
+  type: &quot;document&quot;,
+  fields: [
+    defineField({ name: &quot;title&quot;, type: &quot;string&quot; }),
+    defineField({ name: &quot;slug&quot;, type: &quot;slug&quot;, options: { source: &quot;title&quot; } }),
+    defineField({ name: &quot;headline&quot;, type: &quot;string&quot;, description: &quot;Match the ad group headline&quot; }),
+    defineField({ name: &quot;offer&quot;, type: &quot;string&quot;, description: &quot;One line. The thing the ad promised.&quot; }),
+    defineField({ name: &quot;proof&quot;, type: &quot;array&quot;, of: [{ type: &quot;string&quot; }], description: &quot;Three short facts: years, reviews, license&quot; }),
+    defineField({ name: &quot;campaign&quot;, type: &quot;string&quot;, description: &quot;Google Ads campaign name, for reporting&quot; }),
+  ],
+});</code></pre>
+<p>The <code>campaign</code> field is what makes reporting easy later. The page can render it as a hidden form field, so every lead that comes in already carries which campaign produced it.</p>
+<h2>Message match and the form</h2>
+<p>The headline on the landing page should repeat the promise in the ad, in the same words. If the ad says &quot;Water heater replaced today, $150 off,&quot; the page should say that first, not &quot;Welcome to our plumbing company.&quot; People scan for confirmation that they clicked the right thing. When they do not find it, they go back.</p>
+<p>The form should be short. Name, phone, and one line about the problem. Everything else can be asked on the call. We covered <a href="https://www.levelupdigitalmarketinggroup.com/journal/form-audit-why-fast-sites-lose-leads">why a long or confusing form costs more than a slow page</a> in the journal, and ad traffic punishes it harder than organic traffic because the visitor had less intent to begin with.</p>
+<h2>Cache it like a static page</h2>
+<p>These pages change rarely and get traffic in bursts when a campaign is on. Use ISR with a long revalidate window and a webhook from the CMS to revalidate on publish:</p>
+<pre><code>// app/(lp)/lp/[slug]/page.tsx
+export const revalidate = 86400;
+
+export async function generateStaticParams() {
+  const slugs: string[] = await client.fetch(`*[_type == &quot;landingPage&quot;].slug.current`);
+  return slugs.map((slug) =&gt; ({ slug }));
+}</code></pre>
+<p>The page is served from the edge, loads fast on a phone in a parking lot, and the Quality Score in Google Ads reflects it.</p>
+<h2>What you get</h2>
+<p>A set of pages that exist only for paid traffic, built from the same CMS and components as the rest of the site, invisible to Google&#x27;s index, and tagged by campaign on every lead. When a campaign ends, unpublish the document and the page is gone. When the ads team wants a new variant, the editor fills in four fields and it is live in a minute.</p>
+<p>This is the structure we start from when we <a href="https://www.levelupdigitalmarketinggroup.com/services/paid-ads">manage paid search for a service business</a> on a site we also built. The ads are only half the work. The page the click lands on is the other half, and it should be a page you built for that purpose.</p>
+<p><em>Level Up Digital Marketing Group builds Next.js websites, SEO, paid search, and in house AI systems for San Diego service businesses. More at <a href="https://www.levelupdigitalmarketinggroup.com">levelupdigitalmarketinggroup.com</a>.</em></p>
+</main>
+<footer>
+  <p><a href="/">Back to all notes</a></p>
+</footer>
+</body>
+</html>
